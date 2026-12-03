@@ -25,6 +25,7 @@ Thumbs.db
 !home/.local/
 
 # Generated / runtime artifacts
+out/
 home/.installed
 syncthing/config/
 
