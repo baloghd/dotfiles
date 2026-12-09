@@ -1,0 +1,11 @@
+[Unit]
+Description=Recover Bluetooth audio devices stuck on an LE-only link
+
+[Timer]
+OnStartupSec=30s
+OnUnitActiveSec=30s
+AccuracySec=10s
+Unit=bluetooth-audio-reconnect.service
+
+[Install]
+WantedBy=timers.target

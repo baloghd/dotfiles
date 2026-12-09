@@ -160,7 +160,7 @@ fi
 # live layout clicks in layouts/.state and files the app generates into
 # mod folders). herdr-app is copied, not linked: the app reloads mods on
 # real-file writes and misses symlink-target updates.
-for subdir in .pi/agent .config/herdr-app .config/worktrunk .local/bin .agents/skills; do
+for subdir in .pi/agent .config/herdr-app .config/systemd/user .config/worktrunk .local/bin .agents/skills; do
   src_dir="$HOME_SRC/$subdir"
   dst_dir="$HOME/$subdir"
   [ -d "$src_dir" ] || continue

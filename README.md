@@ -65,6 +65,10 @@ dotfiles/
 ├── screen-baby-profiles/
 │   └── screenset.sh                 # monitor brightness modes (normal/baby)
 └── home/                            # dotfiles tracked under real names
+    ├── .config/
+    │   └── systemd/user/            # user units (symlinked, enable them once)
+    │       ├── bluetooth-audio-reconnect.service
+    │       └── bluetooth-audio-reconnect.timer
     ├── .gitconfig
     ├── .gitignore_global
     ├── .pi/                           # pi agent global config
@@ -73,6 +77,7 @@ dotfiles/
     │       └── APPEND_SYSTEM.md     # global AI agent style / behavior rules
     ├── .local/
     │   └── bin/
+    │       ├── bluetooth-audio-reconnect  # page BR/EDR for LE-only devices
     │       └── deepseek           # DeepSeek Search/Fetch CLI (Python stdlib)
     ├── .tmux.conf
     ├── .vimrc
@@ -147,6 +152,35 @@ Example:
 
 ```bash
 DOTFILES_SSH_USERNAME=alice DOTFILES_SSH_HOMELAB_HOST=nas.local ./install-home.sh
+```
+
+## User services and timers
+
+`home/.config/systemd/user/` holds user units. They are symlinked like any
+other dotfile, but installing does not start them: enable each one once per
+machine.
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now bluetooth-audio-reconnect.timer
+```
+
+### bluetooth-audio-reconnect
+
+A dual-mode headset that reconnects after an unclean disconnect (out of
+range, powered off mid-stream) can come back with only its LE link up. BlueZ
+then counts the device as connected, its policy plugin sees no disconnect to
+react to, and BR/EDR is never retried: no A2DP card reaches PipeWire, the
+device is missing from Sound settings, and Connect in the Bluetooth panel
+answers "already marked as connected". A manual `bluetoothctl connect <mac>`
+fixes it.
+
+The timer runs every 30 s and pages BR/EDR for any connected device that has
+audio profiles but no `bluez_card.*` in PipeWire, at most once per 60 s per
+device. Input devices are never touched. Check it with:
+
+```bash
+journalctl --user -u bluetooth-audio-reconnect -n 20
 ```
 
 ## Adding a new bootstrap script
