@@ -1,0 +1,6 @@
+[Unit]
+Description=Page BR/EDR for Bluetooth audio devices stuck on an LE-only link
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/bluetooth-audio-reconnect

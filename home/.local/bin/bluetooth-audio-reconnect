@@ -1,0 +1,110 @@
+#!/bin/bash
+# Page BR/EDR for Bluetooth audio devices stuck on an LE-only link.
+#
+# A dual-mode headset that comes back from an unclean disconnect (out of
+# range, powered off mid-stream) can end up with only its LE link up. BlueZ
+# then reports the device as connected, its policy plugin has no disconnect
+# event to react to, so BR/EDR is never retried: no A2DP card appears in
+# PipeWire, Sound settings cannot select the device, and clicking Connect
+# does nothing because BlueZ answers "already marked as connected".
+#
+# A manual `bluetoothctl connect <mac>` fixes it every time. This script does
+# that automatically for devices that are connected but have no audio card,
+# once per device per MIN_INTERVAL seconds.
+#
+# Caveat: if the headset is also bonded to a phone, paging BR/EDR can pull
+# the audio link over here. Raise MIN_INTERVAL or disable the timer if that
+# becomes annoying.
+#
+# Flags:
+#   --dry-run   Print what would be reconnected; change nothing.
+#   --help      Show this message.
+#
+# Environment:
+#   MIN_INTERVAL  Seconds to wait between attempts per device (default: 60).
+
+set -euo pipefail
+
+DRY_RUN=0
+MIN_INTERVAL="${MIN_INTERVAL:-60}"
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") [--dry-run] [--help]
+
+Reconnect Bluetooth audio devices that are connected over LE only, which
+leaves no audio card for PipeWire to expose. Intended to run from
+bluetooth-audio-reconnect.timer.
+
+Options:
+  --dry-run   Print what would be reconnected; change nothing.
+  --help      Show this message.
+
+Environment:
+  MIN_INTERVAL  Seconds to wait between attempts per device (default: 60).
+EOF
+}
+
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=1 ;;
+    --help|-h) usage; exit 0 ;;
+    *) echo "unknown flag: $arg" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+# Without these there is nothing to inspect and nothing to recover.
+command -v bluetoothctl >/dev/null 2>&1 || exit 0
+command -v pactl >/dev/null 2>&1 || exit 0
+
+STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/bluetooth-audio-reconnect"
+mkdir -p "$STATE_DIR"
+
+now="$(date +%s)"
+cards="$(pactl list cards short 2>/dev/null || true)"
+
+while read -r _ mac name; do
+  [ -n "${mac:-}" ] || continue
+
+  # A card means the audio transport is up, or still coming up. Leave it be.
+  if printf '%s\n' "$cards" | grep -qF "bluez_card.${mac//:/_}"; then
+    continue
+  fi
+
+  info="$(bluetoothctl info "$mac" 2>/dev/null)" || continue
+
+  # The broken state is "connected, but with no audio transport".
+  printf '%s\n' "$info" | grep -q 'Connected: yes' || continue
+
+  # Only audio devices are worth paging; a keyboard or mouse may legitimately
+  # sit on LE alone and must not be disturbed.
+  printf '%s\n' "$info" | grep -qE 'UUID: (Audio Sink|Audio Source|Handsfree|Headset)' || continue
+
+  stamp="$STATE_DIR/${mac//:/_}"
+  if [ -f "$stamp" ]; then
+    last="$(cat "$stamp" 2>/dev/null || echo 0)"
+    if [ $((now - last)) -lt "$MIN_INTERVAL" ]; then
+      continue
+    fi
+  fi
+
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '[dry-run] bluetoothctl connect %s (%s)\n' "$mac" "${name:-unknown}"
+    continue
+  fi
+
+  printf '%s\n' "$now" > "$stamp"
+  printf 'reconnect: %s (%s) is connected over LE only, no audio card\n' \
+    "$mac" "${name:-unknown}"
+
+  # bluetoothctl exits 0 even when the page times out, so read its output.
+  if out="$(timeout 25 bluetoothctl connect "$mac" 2>&1)"; then
+    if printf '%s' "$out" | grep -q 'Failed'; then
+      printf 'reconnect: %s failed: %s\n' "$mac" "$(printf '%s' "$out" | tr '\n' ' ')"
+    else
+      printf 'reconnect: %s ok\n' "$mac"
+    fi
+  else
+    printf 'reconnect: %s timed out\n' "$mac"
+  fi
+done < <(bluetoothctl devices Connected 2>/dev/null || true)
